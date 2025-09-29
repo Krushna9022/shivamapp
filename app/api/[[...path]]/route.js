@@ -38,47 +38,107 @@ async function handleRoute(request, { params }) {
   try {
     const db = await connectToMongo()
 
-    // Root endpoint - GET /api/root (since /api/ is not accessible with catch-all)
-    if (route === '/root' && method === 'GET') {
-      return handleCORS(NextResponse.json({ message: "Hello World" }))
-    }
-    // Root endpoint - GET /api/root (since /api/ is not accessible with catch-all)
-    if (route === '/' && method === 'GET') {
-      return handleCORS(NextResponse.json({ message: "Hello World" }))
+    // Tasks CRUD endpoints
+    
+    // GET /api/tasks - Get all tasks
+    if (route === '/tasks' && method === 'GET') {
+      const tasks = await db.collection('tasks')
+        .find({})
+        .sort({ createdAt: -1 })
+        .toArray()
+
+      const cleanedTasks = tasks.map(({ _id, ...rest }) => rest)
+      return handleCORS(NextResponse.json(cleanedTasks))
     }
 
-    // Status endpoints - POST /api/status
-    if (route === '/status' && method === 'POST') {
+    // POST /api/tasks - Create a new task
+    if (route === '/tasks' && method === 'POST') {
       const body = await request.json()
       
-      if (!body.client_name) {
+      if (!body.title) {
         return handleCORS(NextResponse.json(
-          { error: "client_name is required" }, 
+          { error: "title is required" }, 
           { status: 400 }
         ))
       }
 
-      const statusObj = {
+      const task = {
         id: uuidv4(),
-        client_name: body.client_name,
-        timestamp: new Date()
+        title: body.title,
+        description: body.description || '',
+        category: body.category || 'Personal',
+        routineTime: body.routineTime || 'morning', // morning, afternoon, evening
+        dueDate: body.dueDate || null,
+        completed: false,
+        createdAt: new Date(),
+        updatedAt: new Date()
       }
 
-      await db.collection('status_checks').insertOne(statusObj)
-      return handleCORS(NextResponse.json(statusObj))
+      await db.collection('tasks').insertOne(task)
+      const { _id, ...cleanTask } = task
+      return handleCORS(NextResponse.json(cleanTask))
     }
 
-    // Status endpoints - GET /api/status
-    if (route === '/status' && method === 'GET') {
-      const statusChecks = await db.collection('status_checks')
-        .find({})
-        .limit(1000)
-        .toArray()
+    // PUT /api/tasks/{id} - Update a task
+    if (route.startsWith('/tasks/') && method === 'PUT') {
+      const taskId = path[1]
+      const body = await request.json()
 
-      // Remove MongoDB's _id field from response
-      const cleanedStatusChecks = statusChecks.map(({ _id, ...rest }) => rest)
-      
-      return handleCORS(NextResponse.json(cleanedStatusChecks))
+      const updateData = {
+        ...body,
+        updatedAt: new Date()
+      }
+      delete updateData.id // Don't allow ID updates
+
+      const result = await db.collection('tasks').updateOne(
+        { id: taskId },
+        { $set: updateData }
+      )
+
+      if (result.matchedCount === 0) {
+        return handleCORS(NextResponse.json(
+          { error: "Task not found" }, 
+          { status: 404 }
+        ))
+      }
+
+      const updatedTask = await db.collection('tasks').findOne({ id: taskId })
+      const { _id, ...cleanTask } = updatedTask
+      return handleCORS(NextResponse.json(cleanTask))
+    }
+
+    // DELETE /api/tasks/{id} - Delete a task
+    if (route.startsWith('/tasks/') && method === 'DELETE') {
+      const taskId = path[1]
+
+      const result = await db.collection('tasks').deleteOne({ id: taskId })
+
+      if (result.deletedCount === 0) {
+        return handleCORS(NextResponse.json(
+          { error: "Task not found" }, 
+          { status: 404 }
+        ))
+      }
+
+      return handleCORS(NextResponse.json({ message: "Task deleted successfully" }))
+    }
+
+    // Categories endpoint - GET /api/categories
+    if (route === '/categories' && method === 'GET') {
+      const defaultCategories = [
+        { id: 'work', name: 'Work', color: '#3B82F6', icon: '💼' },
+        { id: 'personal', name: 'Personal', color: '#10B981', icon: '🏠' },
+        { id: 'health', name: 'Health', color: '#EF4444', icon: '❤️' },
+        { id: 'learning', name: 'Learning', color: '#8B5CF6', icon: '📚' },
+        { id: 'finance', name: 'Finance', color: '#F59E0B', icon: '💰' },
+        { id: 'social', name: 'Social', color: '#EC4899', icon: '👥' }
+      ]
+      return handleCORS(NextResponse.json(defaultCategories))
+    }
+
+    // Root endpoint
+    if (route === '/' && method === 'GET') {
+      return handleCORS(NextResponse.json({ message: "Daily Task & Routine App API" }))
     }
 
     // Route not found
